@@ -124,18 +124,6 @@ marker. Evidence may arrive out of order or after a restart. A completion in ano
 Views cannot resolve a processing error. An ERROR span ending at or after an
 already established completion is reported separately and cannot revoke success.
 
-The additional metrics are rolling one-hour **gauges**; use them directly, without
-`rate()` or `increase()`:
-
-| Metric prefix `ingestion_sli_window_` | Meaning |
-| --- | --- |
-| `processing_error_attempts` | Distinct reviewed ERROR spans ending in the last hour before successful completion. |
-| `processing_error_paths` | Unique paths with at least one qualifying processing error in the last hour. |
-| `recovered_error_paths` | Affected paths with a later observed successful completion, including successful no-work processing. |
-| `error_paths_without_success` | Affected paths without observed success; these are not proven permanent failures. |
-| `post_completion_error_attempts` | Error spans ending at or after successful completion, in the last hour. |
-| `post_completion_error_paths` | Unique paths with such post-completion errors in the last hour. |
-
 Path counts use their latest qualifying error's end time to deduplicate within
 `(now - 1h, now]`. Recovered and without-success paths partition
 `processing_error_paths`. Post-completion path counts are a separate diagnostic:
@@ -144,13 +132,9 @@ Recovery uses retained completion evidence, so a completion older than the curre
 latency window still prevents a later error from revoking that success. The
 existing synchronized-clock requirement and bounded future tolerance also apply.
 
-`ingestion_sli_error_boundary_enabled` is 1 where a rule is configured and 0
-otherwise; it does not certify full failure coverage. The local dashboard filters
-error measurements by this indicator and snapshot freshness and displays rule
-coverage separately. `ingestion_sli_processing_error_correlation_quality` exposes
-retained error spans excluded for missing starts, conflicting origins/hosts,
-invalid intervals, or conflicting copies of the same error span. Missing error
-identity and ambiguous boundary matches use rejected-evidence diagnostics.
+The local dashboard filters error measurements by
+`ingestion_sli_error_boundary_enabled` and snapshot freshness and displays rule
+coverage separately.
 Identifiers, exception messages and stack traces never become metric labels;
 exception payloads are not retained in correlation state.
 
@@ -200,25 +184,34 @@ and `max_requests` for the expected ingestion rate and retention period.
 
 ## Metrics
 
-The latency measurements use these rolling gauges:
+All connector metrics are gauges and include the `environment` label.
 
-- `ingestion_sli_window_completed`
-- `ingestion_sli_window_within_target`
-- `ingestion_sli_window_duration_seconds_sum`
-- `ingestion_sli_window_duration_seconds_bucket`
+| Metric | Additional labels | Meaning |
+| --- | --- | --- |
+| `ingestion_sli_window_completed` | `application`, `milestone` | Correlated successful completions in the rolling hour, counted once per ingestion, application and milestone. |
+| `ingestion_sli_window_within_target` | `application`, `milestone` | Correlated successful completions in the rolling hour that finished in 60 seconds or less. |
+| `ingestion_sli_window_duration_seconds_sum` | `application`, `milestone` | Total elapsed time in seconds across the rolling hour's successful completions. Divide by the completion count for mean latency. |
+| `ingestion_sli_window_duration_seconds_bucket` | `application`, `milestone`, `le` | Cumulative count of successful completions in the rolling hour with a duration at most `le` seconds. The `+Inf` bucket includes all completions. |
+| `ingestion_sli_window_processing_error_attempts` | `application`, `milestone` | Distinct reviewed `ERROR` spans ending in the rolling hour before any successful completion of the same path. |
+| `ingestion_sli_window_processing_error_paths` | `application`, `milestone` | Distinct ingestion paths with at least one qualifying processing error in the rolling hour. |
+| `ingestion_sli_window_recovered_error_paths` | `application`, `milestone` | Affected paths in the rolling hour with a later retained successful completion, including successful no-work processing. |
+| `ingestion_sli_window_error_paths_without_success` | `application`, `milestone` | Affected paths in the rolling hour for which successful completion remains unobserved. |
+| `ingestion_sli_window_post_completion_error_attempts` | `application`, `milestone` | Distinct reviewed `ERROR` spans ending in the rolling hour at or after successful completion. |
+| `ingestion_sli_window_post_completion_error_paths` | `application`, `milestone` | Distinct paths with at least one post-completion error in the rolling hour. |
+| `ingestion_sli_error_boundary_enabled` | `application`, `milestone` | `1` when a reviewed processing-error rule is configured for the pair, `0` otherwise. |
+| `ingestion_sli_correlation_quality` | `reason` | Count of retained completions with a correlation issue, or the oldest pending completion's age in seconds. |
+| `ingestion_sli_processing_error_correlation_quality` | `reason` | Count of retained reviewed error spans excluded from processing-error measurements, grouped by correlation issue. |
+| `ingestion_sli_ignored_evidence` | `reason` | Persisted cumulative count of well-formed completion markers for unsupported application and milestone pairs. |
+| `ingestion_sli_rejected_evidence` | `reason` | Persisted cumulative count of rejected evidence deliveries, grouped by rejection reason. |
+| `ingestion_sli_snapshot_timestamp_seconds` | — | Unix timestamp in seconds of the latest successful snapshot. |
+| `ingestion_sli_state_requests` | — | Number of ingestion identities retained in persistent state. |
+| `ingestion_sli_state_bytes` | — | Size in bytes of the embedded bbolt database file. |
 
-Use them directly; do not apply `rate()` or `increase()`. Duration buckets include
-an exact 60-second boundary. Attainment uses exact received completion counts;
-histogram quantiles are interpolated estimates. Organization, request and host
-IDs are not exported as metric labels.
+Query the rolling gauges directly in PromQL, without `rate()` or `increase()`.
+The duration buckets include an exact 60-second boundary. Attainment uses exact
+completion counts, and histogram quantiles are interpolated estimates.
 
-The [local recording rules](deploy/local/rules.yaml) provide the attainment ratio:
-
-```promql
-ingestion_sli:success_ratio_1h
-```
-
-For P99 latency:
+Estimate P99 latency from the duration buckets.
 
 ```promql
 histogram_quantile(0.99,
@@ -226,8 +219,16 @@ histogram_quantile(0.99,
     (ingestion_sli_window_duration_seconds_bucket))
 ```
 
-Quality metrics expose unmatched completions, conflicting identities, invalid
-intervals, rejected evidence, state size and snapshot freshness.
+### Correlation and evidence diagnostics
+
+| Quality metric `reason` | Meaning |
+| --- | --- |
+| `missing_start` | A retained completion or error has no matching Ingress start. |
+| `conflicting_start` | The ingestion identity has conflicting Ingress start evidence. |
+| `conflicting_host` | The ingestion identity has conflicting host identifiers. |
+| `invalid_interval` | The completion or error ends before the matching Ingress start. |
+| `pending_age_seconds` | Seconds since the oldest unmatched completion was received, or zero when none is pending. Applies to `ingestion_sli_correlation_quality`. |
+| `conflicting_evidence` | Copies of the same error span disagree. Applies to `ingestion_sli_processing_error_correlation_quality`. |
 
 `ingestion_sli_ignored_evidence{reason="unsupported_pair"}` separately counts
 well-formed completion markers for unsupported application/milestone pairs, such
@@ -237,6 +238,8 @@ and other malformed evidence still appear in `ingestion_sli_rejected_evidence`.
 Both metrics are persisted cumulative delivery counts exposed as gauges; retries
 can increase them. They are not counts of unique hosts or failed ingestions.
 Existing rejected counts survive upgrades and are not retroactively reclassified.
+Missing error identity and ambiguous boundary matches use rejected-evidence
+diagnostics.
 
 `ingestion_sli_correlation_quality{reason="missing_start"}` counts retained
 completion records without a matching selected Ingress start. It includes delayed
@@ -247,6 +250,17 @@ can still correlate them within state retention. The marker contract does not
 reliably identify the source reporter, so the connector cannot distinguish these
 causes automatically. This diagnostic alone does not establish an ingestion
 failure or SLA breach. Measuring RHSM paths requires an agreed start boundary.
+
+### Local Prometheus recording rules
+
+The local Prometheus rules group the recorded series by `environment`,
+`application` and `milestone`. [Rule definitions](deploy/local/rules.yaml)
+
+| Recorded metric | Meaning |
+| --- | --- |
+| `ingestion_sli:completed_1h` | Successful completions in the rolling hour, derived from `ingestion_sli_window_completed`. |
+| `ingestion_sli:within_60s_1h` | Successful completions in the rolling hour that took at most 60 seconds, derived from `ingestion_sli_window_within_target`. |
+| `ingestion_sli:success_ratio_1h` | Fraction of successful completions that finished within 60 seconds. The rule emits a ratio when the window has completions and the snapshot is less than 20 seconds old. |
 
 ## Development and testing
 
