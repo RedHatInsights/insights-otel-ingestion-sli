@@ -251,16 +251,24 @@ reliably identify the source reporter, so the connector cannot distinguish these
 causes automatically. This diagnostic alone does not establish an ingestion
 failure or SLA breach. Measuring RHSM paths requires an agreed start boundary.
 
-### Local Prometheus recording rules
+### Prometheus recording rules
 
-The local Prometheus rules group the recorded series by `environment`,
-`application` and `milestone`. [Rule definitions](deploy/local/rules.yaml)
+Prometheus groups these recorded series by `environment`, `application` and
+`milestone`. App-interface manages the production rules. [Local rule definitions](deploy/local/rules.yaml)
 
-| Recorded metric | Meaning |
-| --- | --- |
-| `ingestion_sli:completed_1h` | Successful completions in the rolling hour, derived from `ingestion_sli_window_completed`. |
-| `ingestion_sli:within_60s_1h` | Successful completions in the rolling hour that took at most 60 seconds, derived from `ingestion_sli_window_within_target`. |
-| `ingestion_sli:success_ratio_1h` | Fraction of successful completions that finished within 60 seconds. The rule emits a ratio when the window has completions and the snapshot is less than 20 seconds old. |
+| Recorded metric | Available in | Meaning |
+| --- | --- | --- |
+| `ingestion_sli:completed_1h` | Local and production | Successful completions in the rolling hour, derived from `ingestion_sli_window_completed`. |
+| `ingestion_sli:within_60s_1h` | Local and production | Successful completions in the rolling hour that took at most 60 seconds, derived from `ingestion_sli_window_within_target`. |
+| `ingestion_sli:success_ratio_1h` | Local and production | Fraction of successful completions that finished within 60 seconds. The rule emits a ratio when the window has completions and the snapshot is less than 20 seconds old. |
+| `ingestion_sli:duration_seconds:p50` | Production | Estimated median end-to-end latency in seconds for successful completions in the rolling hour. |
+| `ingestion_sli:duration_seconds:p95` | Production | Estimated 95th-percentile end-to-end latency in seconds for successful completions in the rolling hour. |
+| `ingestion_sli:duration_seconds:p99` | Production | Estimated 99th-percentile end-to-end latency in seconds for successful completions in the rolling hour. |
+
+The percentile rules use `histogram_quantile()` on
+`ingestion_sli_window_duration_seconds_bucket`. The production Host Ingestion
+Pipeline dashboard displays these estimates when there is at least one
+completion in the window and the snapshot is less than 20 seconds old.
 
 ## Development and testing
 
