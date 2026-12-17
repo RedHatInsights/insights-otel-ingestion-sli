@@ -1,4 +1,4 @@
-ARG GO_IMAGE=registry.access.redhat.com/ubi10/go-toolset:10.3-1796900342
+ARG GO_IMAGE=registry.access.redhat.com/ubi10/go-toolset:10.3-1797444008
 ARG RUNTIME_IMAGE=registry.access.redhat.com/ubi10/ubi-minimal:latest
 
 FROM ${GO_IMAGE} AS build
